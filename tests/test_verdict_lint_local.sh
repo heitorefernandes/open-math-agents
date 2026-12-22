@@ -14,7 +14,7 @@ echo s1 > "$WS/base/statements/A.lean"; echo r > "$WS/base/reductions/R.lean"; m
 git -C "$WS/base" add -A && git -C "$WS/base" commit -qm main
 SHA=$(git -C "$WS/base" rev-parse HEAD); : > "$WS/base.lock"
 W=$T/work_1; mkdir -p "$W/base/statements" "$W/base/data"; echo stale > "$W/base/statements/OLD.lean"
-eval "$(sed -n '/^recent_runner_main() {/,/^}/p;/^lint_live_retry() {/,/^}/p;/^main_lacks_proposals() {/,/^}/p;/^lint_keep_turn() {/,/^}/p' tools/verdict_one.sh)"
+eval "$(sed -n '/^recent_runner_main() {/,/^}/p;/^lint_live_retry() {/,/^}/p;/^main_lacks_proposals() {/,/^}/p;/^main_lacks_physics() {/,/^}/p;/^lint_keep_turn() {/,/^}/p' tools/verdict_one.sh)"
 tick() { TICKS+=" $1"; }
 run() {  # $1 stamp age (s) or '' for none, $2 sha in the stamp; prints rc and the main read
   ( cd "$W"; export GITHUB_WORKSPACE=$WS; WRITER_ADMISSION=${WA:-}
@@ -24,6 +24,11 @@ run() {  # $1 stamp age (s) or '' for none, $2 sha in the stamp; prints rc and t
 [[ $(run 10 "$SHA") == "0 $SHA "* ]] && ok "fresh stamp: runner main used" || bad "fresh: $(run 10 "$SHA")"
 [[ $(run 250 "$SHA") == "0 $SHA "* ]] && ok "250 s old: still used (window 300 s)" || bad "250 s"
 [[ $(run 400 "$SHA") == "1 none stale" ]] && ok "stale stamp (400 s): not used" || bad "stale stamp used"
+[[ $(MODE=new run 400 "$SHA") == "0 $SHA "* && $(MODE=new run 850 "$SHA") == "0 $SHA "* && $(MODE=new run 950 "$SHA") == "1 none stale" ]] &&
+  ok "a new file: window 900 s (a failed refresh is retried after 300 s)" || bad "new file window"
+[[ $(MODE=replace run 250 "$SHA") == "0 $SHA "* && $(MODE=replace run 400 "$SHA") == "1 none stale" ]] &&
+  ok "a replacement: window still 300 s" || bad "replacement window"
+[[ $(MERGER_LOCAL_MAIN_AGE=300 MODE=new run 400 "$SHA") == "1 none stale" ]] && ok "MERGER_LOCAL_MAIN_AGE wins" || bad "age override"
 [[ $(run 10 0123456789012345678901234567890123456789) == "1 none headmoved" ]] && ok "stamp of another HEAD: not used" || bad "sha mismatch used"
 [[ $(run '' "$SHA") == "1 none nostamp" ]] && ok "no stamp: not used" || bad "no stamp used"
 [[ $(WA=use run 10 "$SHA") == "1 "* ]] && ok "durable-writer admission: not used" || bad "writer admission used"
@@ -39,6 +44,10 @@ grep -q 'rc=2' "$T/lb" && grep -q 'elif (( lrc == 2 )); then tick lintmiss_lockb
 out=$(cd "$W"; lint_main_live=1; lint_base_ready=1; lint_live_retry; echo "rc=$?")
 [[ $out == *rc=1 ]] && ok "lint failure on live main: rejected, no second try" || bad "retry on live: $out"
 mkdir -p "$W/base"; git -C "$W/base" init -q 2>/dev/null; git -C "$W/base" remote add origin "$T/nowhere" 2>/dev/null
+export LINT_LIVE_PAUSE=0
+( cd "$W"; FPATH=statements/none.lean PR=12; lint_main_live=0; lint_base_ready=1; : > "$T/asked"
+  timeout() { echo x >> "$T/asked"; return 128; }; lint_live_retry ) > "$T/o" 2>&1; rc=$?
+[[ $rc == 1 && $(grep -c x "$T/asked") == 4 ]] && ok "a refused read of live main is asked four times" || bad "asked $(grep -c x "$T/asked") times, rc $rc"
 mkdir -p "$T/turns"
 ( cd "$W"; FPATH=statements/A.lean PR=12 OMA_WRITER_TURN=$T/turns/t1; lint_main_live=1; lint_base_ready=0  # live fetch whose checkout failed
   trusted_lint() { echo LINTED; return 0; }; lint_live_retry; echo "rc=$?" ) > "$T/o" 2>&1; rc=$?
@@ -73,6 +82,15 @@ mkdir -p "$L/src/content/proposals"; echo p > "$L/src/content/proposals/x"; git 
 git -C "$L/w/base" fetch -q "file://$L/src" main; c=$(git -C "$L/w/base" rev-parse FETCH_HEAD)
 ( cd "$L/w"; ! main_lacks_proposals "$c" ) && ok "proposals present: not absent" || bad "present read as absent"
 ( cd "$L/w"; ! main_lacks_proposals 0123456789012345678901234567890123456789 ) && ok "unreadable tree: unknown, not absent" || bad "unreadable read as absent"
+# main_lacks_physics: the same rule for content/physics/problems (Lean-contract physics problems are extra problems)
+( cd "$L/w"; main_lacks_physics "$c" ) && ok "no physics dir: absent" || bad "physics absent not seen"
+mkdir -p "$L/src/content/physics/other"; echo q > "$L/src/content/physics/other/y"; git -C "$L/src" add -A; git -C "$L/src" commit -qm c
+git -C "$L/w/base" fetch -q "file://$L/src" main; c=$(git -C "$L/w/base" rev-parse FETCH_HEAD)
+( cd "$L/w"; main_lacks_physics "$c" ) && ok "physics without problems: absent" || bad "physics/problems absent not seen"
+mkdir -p "$L/src/content/physics/problems"; echo '{}' > "$L/src/content/physics/problems/z.json"; git -C "$L/src" add -A; git -C "$L/src" commit -qm d
+git -C "$L/w/base" fetch -q "file://$L/src" main; c=$(git -C "$L/w/base" rev-parse FETCH_HEAD)
+( cd "$L/w"; ! main_lacks_physics "$c" ) && ok "physics problems present: not absent" || bad "physics present read as absent"
+( cd "$L/w"; ! main_lacks_physics 0123456789012345678901234567890123456789 ) && ok "physics: unreadable tree: unknown, not absent" || bad "physics unreadable read as absent"
 # wiring: rejection needs a live, complete tree; the recent runner main is never live; the dispatcher stamps main
 grep -q 'elif ! trusted_lint && ! lint_live_retry; then' tools/verdict_one.sh &&
   grep -q 'lint_main=""; lint_main_live=0; lint_live_main=1' tools/verdict_one.sh &&
