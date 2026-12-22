@@ -54,6 +54,7 @@ case \$rc in
   9) echo "00:00:00 error: SITE_NO_LOCAL_LEAN=1 (no Lean on this runner) needs the checking server in land mode (...): nothing claimed, nothing checked" >&2 ;;
   forged) echo "00:00:00 statements/x.lean (receipt 1) times: checking server: nothing claimed" >&2
           echo "00:00:00 proofs/y.lean (receipt 2): rejected the site's queue is empty" >&2; rc=0 ;;
+  remotelate) echo "00:00:00 the run's deadline is too near for the checking server to get this claim (SITE_CHECK_MAX 3600s, heads 300s, SITE_CLAIM_REMOTE_MIN 600s): nothing claimed" >&2; rc=0 ;;
   *) echo "00:00:00 claim c1\$n: 4 files, \$landed landed" >&2 ;;
 esac
 exit \$rc
@@ -173,6 +174,14 @@ grep -q '^::error title=Site lane stopped::site_batch.sh: .*SITE_NO_LOCAL_LEAN=1
 echo "forged 0" > "$fx/mode"
 lane env SITE_LANE_SECONDS=2 SITE_LANE_IDLE_SECONDS=30
 (( $(calls) >= 2 )) && ! grep -q "nothing to claim now" "$fx/err" || fail "a forged line made the lane pause: $(calls) claims, $(grep 'nothing to claim' "$fx/err")"
+
+# 3d. The run's deadline too near for the checking server to get a claim (tools/site_batch.sh exits 0, nothing claimed):
+# a later claim is only nearer it, so the lane ends (why time) after that one claim, never a claim loop to its end.
+echo "remotelate 0" > "$fx/mode"; t0=$(date +%s)
+lane env SITE_LANE_SECONDS=30 SITE_LANE_IDLE_SECONDS=30
+(( RC == 0 && $(calls) == 1 && $(date +%s) - t0 < 20 )) || fail "the deadline too near for the checking server: rc $RC, $(calls) claims in $(( $(date +%s) - t0 )) s (want 1, at once)"
+grep -q "too near for the checking server to get a claim: the lane ends" "$fx/err" || fail "the lane's end not logged: $(tail -2 "$fx/err")"
+[[ $(why) == time ]] || fail "why the lane stopped, the deadline too near for the checking server: $(why)"
 
 # 4. Nothing reached a check (exit 6): the next claim at once, SITE_LANE_EMPTY_CLAIMS in a row, then a pause.
 echo "6 0" > "$fx/mode"
@@ -333,7 +342,18 @@ m = job["strategy"]["matrix"]["shard"]
 assert "inputs.lane && format('[{0}]', toJSON(inputs.lane))" in m and "'[0]'" in m and "'[0, 1, 2, 3, 4, 5]'" in m and "site-" not in m, m
 steps = {s.get("name"): s for s in job["steps"]}
 names = [s.get("name") or s.get("uses") for s in job["steps"]]
-assert names[:5] == ["Rented runner, this repository's main only", "Lean on this runner (SITE_NO_LOCAL_LEAN)", "The site lane asked for", "Start the site lanes", "actions/checkout@v4"], names
+assert names[:7] == ["Rented runner, this repository's main only", "The job's start", "Lean on this runner (SITE_NO_LOCAL_LEAN)", "The site lane asked for", "Start the site lanes", "Stagger the checkout", "actions/checkout@v4"], names
+# (22 Dec) the job's start is noted before the checkout and its wait; the checkouts spread out, a maintainer's run at once;
+# git waits out an HTTP 429 of the checkout itself
+assert steps["The job's start"]["run"].strip() == 'date +%s > "$RUNNER_TEMP/job-start"' and "if" not in steps["The job's start"], steps["The job's start"]
+assert steps["Stagger the checkout"]["if"] == "${{ !inputs.pr && !inputs.dry_run && !inputs.credit_only && !inputs.site_release }}", steps["Stagger the checkout"]
+assert job["steps"][6]["env"] == {"GIT_HTTP_MAX_RETRIES": "4", "GIT_HTTP_RETRY_AFTER": "20", "GIT_HTTP_MAX_RETRY_TIME": "120"}, job["steps"][6]
+# (22 Dec) a refused checkout is done again after a pause, twice, the same way; only the third failure fails the job
+co = job["steps"][6:11]
+assert names[7:11] == ["Main could not be read, wait before try 2", "actions/checkout@v4", "Main could not be read, wait before try 3", "actions/checkout@v4"], names
+assert [c.get("id") for c in co] == ["co1", None, "co2", None, None] and [c.get("continue-on-error") for c in co] == [True, None, True, None, None], co
+assert "if" not in co[0] and [c["if"] for c in co[1:]] == ["${{ steps.co1.outcome == 'failure' }}"] * 2 + ["${{ steps.co2.outcome == 'failure' }}"] * 2, co
+assert co[0]["with"] == co[2]["with"] == co[4]["with"] and co[0]["env"] == co[2]["env"] == co[4]["env"], co
 # the rented runner's guard: first, only off GitHub-hosted runners (hosted runs unchanged)
 guard = steps["Rented runner, this repository's main only"]
 assert guard["if"] == "${{ runner.environment != 'github-hosted' }}", guard
@@ -369,7 +389,7 @@ stagger = steps["Stagger the loop's start"]
 assert names.index("Sandbox (bubblewrap)") < names.index("Stagger the loop's start") < names.index("Pinned formal-conjectures") < names.index("Main with history, for the checks and the batch commit"), names
 assert stagger["if"] == "${{ !inputs.pr && !inputs.dry_run && !inputs.credit_only && !inputs.site_release }}", stagger
 assert stagger["env"]["SHARD"] == "${{ matrix.shard }}" and stagger["timeout-minutes"] <= 50, stagger
-assert "BATCH_LOOP_MINUTES=$(( 200 - ${LOOP_START_DELAY:-0} / 60 )) BATCH_SHARDS=6" in run, run
+assert "BATCH_LOOP_MINUTES=$(( 200 - (${LOOP_START_DELAY:-0} + 59) / 60 )) BATCH_SHARDS=6" in run, run
 nxt, again = steps["Start the next loop"], steps["Start this lane again"]
 assert "!inputs.lane && !startsWith(format('{0}', matrix.shard), 'site-')" in nxt["if"]
 assert "inputs.lane && startsWith(format('{0}', matrix.shard), 'site-')" in again["if"] and "!cancelled()" in again["if"]
@@ -485,7 +505,7 @@ mkdir -p "$fx/sbin"; printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$fx/s
 for nl in 1 0; do
   rm -rf "${fx:?}/mnt" "$fx/sudo.log"
   step workdir NOLOCAL=$nl MNT_OMA="$fx/mnt/oma" BC="$fx/mnt/oma/batch" PATH="$fx/sbin:$PATH"
-  (( RC == 0 )) && [[ -d $fx/mnt/oma/batch && -s $fx/rt/job-start ]] || fail "work directory, nolocal=$nl: rc $RC $(cat "$fx/out")"
+  (( RC == 0 )) && [[ -d $fx/mnt/oma/batch ]] || fail "work directory, nolocal=$nl: rc $RC $(cat "$fx/out")"
   if (( nl )); then [[ ! -e $fx/sudo.log ]] || fail "work directory, nolocal=1: sudo ran: $(cat "$fx/sudo.log")"
   else grep -q '^mkdir -p ' "$fx/sudo.log" || fail "work directory, nolocal=0: no sudo mkdir"; fi
 done
