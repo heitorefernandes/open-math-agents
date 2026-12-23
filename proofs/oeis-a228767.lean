@@ -1,57 +1,24 @@
 import OMAStatements.S_oeis_a228767
 import Mathlib
 
--- Same argument as the merged proof by @25wrt2wrbr-max (sum_bernoulli, odd Bernoulli values).
-
-open PowerSeries OMA.S_oeis_a228767
-
-theorem transformed_succ (m : ℕ) :
-    transformed (m + 1) =
-      (-1 : ℚ) ^ (m + 1) * ((m + 1 : ℚ) + (Polynomial.bernoulli (m + 1)).eval 1
-        + (m + 1 : ℚ) * 2 ^ m + (Polynomial.bernoulli (m + 1)).eval 2) / 2 := by
-  have h x := congrArg (Polynomial.eval x) (Polynomial.sum_bernoulli m)
-  simp only [Polynomial.eval_finsetSum, Polynomial.eval_smul, smul_eq_mul,
-    Polynomial.eval_monomial] at h
-  unfold transformed input
-  rw [Finset.sum_congr rfl fun k hk => show (-1 : ℚ) ^ (m + 1 - k) * ((m + 1).choose k : ℚ) *
-      ((-1 : ℚ) ^ k * ((Polynomial.bernoulli k).eval 1 + (Polynomial.bernoulli k).eval 2) / 2) =
-      (-1 : ℚ) ^ (m + 1) / 2 * (((m + 1).choose k : ℚ) * (Polynomial.bernoulli k).eval 1 +
-        ((m + 1).choose k : ℚ) * (Polynomial.bernoulli k).eval 2) by
-    rw [← Nat.sub_add_cancel (Finset.mem_range_succ_iff.mp hk), pow_add, Nat.add_sub_cancel]; ring,
-    ← Finset.mul_sum, Finset.sum_add_distrib, Finset.sum_range_succ, Finset.sum_range_succ (n := m + 1), h, h]
-  simp
-  ring
-
-theorem term_two_add (k : ℕ) :
-    term (k + 2) = (8 + 4 ^ (k + 2)) * (1 - 2 * ((k : ℚ) + 2)) / 8 := by
-  have hodd : Odd (2 * k + 3) := ⟨k + 1, by ring⟩
-  have hb1 : (Polynomial.bernoulli (2 * k + 3)).eval (1 : ℚ) = 0 := by
-    rw [Polynomial.bernoulli_eval_one]; exact bernoulli'_eq_zero_of_odd hodd (by omega)
-  have h := Polynomial.bernoulli_eval_one_add (2 * k + 3) (1 : ℚ)
-  rw [show term (k + 2) = transformed (2 * k + 2 + 1) from rfl, transformed_succ]
-  norm_num [hb1, hodd.neg_one_pow] at h ⊢
-  rw [h, show (4 : ℚ) = 2 ^ 2 by norm_num, ← pow_mul]
-  ring
-
-theorem term_one : term 1 = -2 := by
-  rw [show term 1 = transformed (0 + 1) from rfl, transformed_succ]
-  norm_num [Polynomial.bernoulli_one]
-
-theorem gf :
-    (1 - X) ^ 2 * (1 - 4 * X) ^ 2 * mk term =
-      (-X * (2 - 11 * X + 21 * X ^ 2 - 2 * X ^ 3 + 8 * X ^ 4) : PowerSeries ℚ) := by
-  rw [show (1 - X) ^ 2 * (1 - 4 * X) ^ 2 * mk term = X ^ 0 * mk term - C 10 * (X ^ 1 * mk term)
-      + C 33 * (X ^ 2 * mk term) - C 40 * (X ^ 3 * mk term) + C 16 * (X ^ 4 * mk term) by
-      simp only [map_ofNat]; ring,
-    show (-X * (2 - 11 * X + 21 * X ^ 2 - 2 * X ^ 3 + 8 * X ^ 4) : PowerSeries ℚ) =
-      C 11 * X ^ 2 - C 2 * X ^ 1 - C 21 * X ^ 3 + C 2 * X ^ 4 - C 8 * X ^ 5 by
-      simp only [map_ofNat]; ring]
-  ext n
-  simp only [map_add, map_sub, coeff_C_mul, coeff_X_pow_mul', coeff_X_pow, coeff_mk]
-  rcases lt_or_ge n 6 with h | h
-  · interval_cases n <;> norm_num [term_two_add, term_one, show term 0 = 0 from rfl]
-  · obtain ⟨m, rfl⟩ := Nat.exists_eq_add_of_le' h
-    simp [term_two_add]
-    ring
-
-theorem OMA.solution : type_of% @OMA.S_oeis_a228767.main := ⟨term_one, term_two_add, gf⟩
+open PowerSeries Finset OMA.S_oeis_a228767
+theorem U (k : ℕ) : term (k + 1) = -((2 * k + 1) * (2 + 4 ^ k) / 2 + bernoulli' (2 * k + 1)) := by
+  have h (x : ℚ) := congrArg (Polynomial.eval x) (Polynomial.sum_bernoulli (2 * k))
+  have g := Polynomial.bernoulli_eval_one_add (2 * k + 1) 1
+  simp only [Polynomial.eval_finsetSum, Polynomial.eval_monomial, Polynomial.eval_smul] at h
+  have : term (k + 1) = ∑ i ∈ range (2 * k + 2), (((2 * k + 1).choose i : ℚ) • (Polynomial.bernoulli i).eval 1 + ((2 * k + 1).choose i : ℚ) • (Polynomial.bernoulli i).eval 2) * (-1 / 2) := by
+    rw [term, transformed]
+    refine sum_congr rfl fun i hi => ?_
+    have : (-1 : ℚ) ^ (2 * k + 1 - i) * (-1) ^ i = -1 := by rw [← pow_add]; exact Odd.neg_one_pow (by grind)
+    grind [input, smul_eq_mul]
+  rw [this, ← sum_mul, sum_add_distrib, sum_range_succ, h, sum_range_succ, h]
+  norm_num [pow_mul] at *
+  grind
+theorem V (k : ℕ) : term (k + 2) = (8 + 4 ^ (k + 2)) * (1 - 2 * (k + 2)) / 8 := by
+  rw [U, bernoulli'_eq_zero_of_odd (by simp) (by omega)]
+  grind
+theorem OMA.solution : type_of% @OMA.S_oeis_a228767.main := by
+  have a : term 1 = -2 := by norm_num [U]
+  have : term 0 = 0 := rfl
+  refine ⟨a, V, ?_⟩
+  ext (_ | _ | _ | _ | _ | _ | n) <;> simp [pow_succ, mul_add, add_mul, mul_sub, sub_mul, coeff_X, ← map_ofNat C, mul_assoc, coeff_succ_X_mul, V, *] <;> grind
