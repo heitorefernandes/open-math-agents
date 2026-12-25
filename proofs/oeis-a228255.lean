@@ -1,90 +1,46 @@
 import OMAStatements.S_oeis_a228255
+import Mathlib
 
-namespace OMA.A228255Pf
-
+open Finset
 open OMA.S_oeis_a228255
 
-/-- Arrays that take the value `0` somewhere. -/
-def Z (n : ℕ) : Finset (Fin (n + 3) → Fin 4) :=
-  (Fintype.piFinset fun _ => {0}ᶜ)ᶜ
-
-lemma card_Z (n : ℕ) : (Z n).card = 4 ^ (3 + n) - 3 ^ (3 + n) := by
-  simp [Z, Finset.card_compl, add_comm]
-
-lemma image_eq (n : ℕ) : Finset.univ.image (thirdDiff n) = (Z n).image (thirdDiff n) := by
-  refine Finset.Subset.antisymm ?_ (Finset.image_subset_image (Finset.subset_univ _))
-  intro d hd
-  obtain ⟨x, _, rfl⟩ := Finset.mem_image.mp hd
-  obtain ⟨i₀, -, hmin⟩ := Finset.exists_min_image Finset.univ (fun i => (x i).val)
-    Finset.univ_nonempty
-  let y : Fin (n + 3) → Fin 4 := fun i => ⟨(x i).val - (x i₀).val, by omega⟩
-  refine Finset.mem_image.mpr ⟨y, ?_, ?_⟩
-  · simp only [Z, Finset.mem_compl, Fintype.mem_piFinset, Finset.mem_singleton, not_forall,
-      not_not]
-    exact ⟨i₀, Fin.ext (by simp [y])⟩
-  · funext i
-    simp only [thirdDiff, y]
-    have := hmin ⟨i.1, by omega⟩ (Finset.mem_univ _)
-    have := hmin ⟨i.1 + 1, by omega⟩ (Finset.mem_univ _)
-    have := hmin ⟨i.1 + 2, by omega⟩ (Finset.mem_univ _)
-    have := hmin ⟨i.1 + 3, by omega⟩ (Finset.mem_univ _)
+theorem r {n x y} (hn : 5 < n) (h : thirdDiff n x = thirdDiff n y) (k) : ∀ hk, (y ⟨k, hk⟩ - x ⟨k, hk⟩ : ℤ) = y 0 - x 0 := by
+  have : (y 1 - x 1 : ℤ) = y 0 - x 0 ∧ (y ⟨2, by lia⟩ - x ⟨2, by lia⟩ : ℤ) = y 0 - x 0 := by
+    have t (k : Fin 6) := congrFun h ⟨k, by lia⟩
+    have := t 0
+    have := t 1
+    have := t 2
+    have := t 3
+    have := t 4
+    have := t 5
+    simp [thirdDiff] at *
+    have : (y ⟨2, by lia⟩ - x ⟨2, by lia⟩ - 2 * (y 1 - x 1) + (y 0 - x 0) : ℤ) = 0 := by omega
     omega
-
-/-- Equal third differences force the difference `y - x` to be a quadratic in the index. -/
-lemma quad (n : ℕ) (x y : Fin (n + 3) → Fin 4) (h : thirdDiff n x = thirdDiff n y)
-    (k : ℕ) (hk : k < n + 3) :
-    2 * ((y ⟨k, hk⟩ : ℤ) - x ⟨k, hk⟩) = 2 * ((y ⟨0, by omega⟩ : ℤ) - x ⟨0, by omega⟩) +
-      2 * k * (((y ⟨1, by omega⟩ : ℤ) - x ⟨1, by omega⟩) - ((y ⟨0, by omega⟩ : ℤ) - x ⟨0, by omega⟩)) +
-      k * (k - 1) * (((y ⟨2, by omega⟩ : ℤ) - x ⟨2, by omega⟩) -
-        2 * ((y ⟨1, by omega⟩ : ℤ) - x ⟨1, by omega⟩) + ((y ⟨0, by omega⟩ : ℤ) - x ⟨0, by omega⟩)) := by
   induction k using Nat.strong_induction_on with
-  | _ k ih =>
-    match k, hk with
-    | 0, _ => simp
-    | 1, _ => push_cast; ring
-    | 2, _ => push_cast; ring
-    | m + 3, hk =>
-      have h0 := ih m (by omega) (by omega)
-      have h1 := ih (m + 1) (by omega) (by omega)
-      have h2 := ih (m + 2) (by omega) (by omega)
-      have hs := congrFun h ⟨m, by omega⟩
-      simp only [thirdDiff] at hs
-      push_cast at h1 h2 ⊢
-      linear_combination 3 * h2 - 3 * h1 + h0 - 2 * hs
-
-lemma injOn (n : ℕ) (hn : 5 < n) : Set.InjOn (thirdDiff n) (Z n : Set (Fin (n + 3) → Fin 4)) := by
-  intro x hx y hy hxy
-  simp [Z] at hx hy
-  have hq := quad n x y hxy
-  have q4 := hq 4 (by omega)
-  have q8 := hq 8 (by omega)
-  simp only [Nat.cast_ofNat] at q4 q8
-  have hE : ((y ⟨2, by omega⟩ : ℤ) - x ⟨2, by omega⟩) -
-      2 * ((y ⟨1, by omega⟩ : ℤ) - x ⟨1, by omega⟩) + ((y ⟨0, by omega⟩ : ℤ) - x ⟨0, by omega⟩) = 0 := by
-    omega
-  have hD : ((y ⟨1, by omega⟩ : ℤ) - x ⟨1, by omega⟩) - ((y ⟨0, by omega⟩ : ℤ) - x ⟨0, by omega⟩) = 0 := by
-    omega
-  have hconst : ∀ i : Fin (n + 3), (y i : ℤ) - x i = (y ⟨0, by omega⟩ : ℤ) - x ⟨0, by omega⟩ := by
-    intro i
-    have := hq i.1 i.2
-    simp only [Fin.eta] at this
-    have h2 : 2 * (((y i : ℤ) - x i) - ((y ⟨0, by omega⟩ : ℤ) - x ⟨0, by omega⟩)) = 0 := by
-      linear_combination this + 2 * (i.1 : ℤ) * hD + (i.1 : ℤ) * ((i.1 : ℤ) - 1) * hE
-    omega
-  obtain ⟨i₀, hi₀⟩ := hx
-  obtain ⟨j₀, hj₀⟩ := hy
-  have := Fin.val_eq_zero_iff.2 hi₀
-  have := Fin.val_eq_zero_iff.2 hj₀
-  have h1 := hconst i₀
-  have h2 := hconst j₀
-  funext i
-  have := hconst i
-  exact Fin.ext (by omega)
-
-end OMA.A228255Pf
+  | _ k f =>
+    intro
+    obtain _ | _ | _ | k := k
+    · rfl
+    · exact this.1
+    · exact this.2
+    grind [thirdDiff, congrFun h ⟨k, by lia⟩]
 
 theorem OMA.solution : type_of% @OMA.S_oeis_a228255.main := by
   intro n hn
-  unfold OMA.S_oeis_a228255.a
-  rw [OMA.A228255Pf.image_eq, Finset.card_image_of_injOn (OMA.A228255Pf.injOn n hn),
-    OMA.A228255Pf.card_Z]
+  trans #(Fintype.piFinset fun _ : Fin (n + 3) => ({0}ᶜ : Finset (Fin 4)))ᶜ
+  · symm
+    apply card_nbij (thirdDiff n)
+    · intro; simp
+    · intro x hx y hy h
+      have s k : (y k - x k : ℤ) = y 0 - x 0 := r hn h k k.2
+      simp at hx hy
+      grind
+    · intro d
+      simp
+      rintro x rfl
+      obtain ⟨i, hi⟩ := Finite.exists_min x
+      use fun k => x k - x i, ⟨i, by simp⟩
+      funext j
+      simp [thirdDiff, Fin.coe_sub_iff_le.2, hi]
+      ring
+  simp [card_compl, add_comm]
