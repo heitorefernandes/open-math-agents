@@ -1,489 +1,83 @@
 import OMAStatements.S_oeis_a262415
-import Mathlib.Tactic
+import Mathlib
 
-namespace OMA.P_oeis_a262415
+open OMA.S_oeis_a262415 Fin Matrix Finset PowerSeries
 
-open OMA.S_oeis_a262415 PowerSeries Finset
+abbrev Row := {r : Fin 4 → Bool // 3 ∣ rowVal r}
 
-private def b2n (b : Bool) : ℕ := if b then 1 else 0
+abbrev S := Fin 3 → ZMod 3
 
-private lemma colVal_zero (f : Fin 0 → Bool) : colVal f = 0 := by
-  unfold colVal; simp
+theorem X {n} (f : Fin (n + 1) → Bool) : colVal f = 2 * colVal (fun i => f i.castSucc) + if f (last n) then 1 else 0 := by
+  simp [colVal, sum_univ_castSucc, mul_sum, -sum_boole]
+  refine sum_congr rfl fun i _ => ?_
+  rw [show n - i = n - 1 - i + 1 by lia, pow_succ']
 
-private lemma colVal_succ {m : ℕ} (f : Fin (m + 1) → Bool) :
-    colVal f = 2 * colVal (fun i : Fin m => f ⟨i.1, by omega⟩) + b2n (f ⟨m, Nat.lt_succ_self m⟩) := by
-  unfold colVal b2n
-  rw [Fin.sum_univ_castSucc, mul_sum]
-  congr 1
-  · refine sum_congr rfl fun i _ => ?_
-    simp only [Fin.val_castSucc, Nat.add_sub_cancel]
-    have hcs : i.castSucc = ⟨i.1, by omega⟩ := rfl
-    have hexp : m - i.1 = (m - 1 - i.1) + 1 := by omega
-    rw [hcs, hexp, pow_succ]; ring
-  · have hlast : Fin.last m = ⟨m, Nat.lt_succ_self m⟩ := rfl
-    simp [hlast]
+def L := (.of fun v w => ∑ r : Row, if ∀ j, (2 * w j + if r.1 j.castSucc then 1 else 0) = v j then 1 else 0 : Matrix S S ℕ).mulVecLin
 
-private lemma rowVal_mod3 (r : Fin 4 → Bool) :
-    rowVal r % 3 = (2 * b2n (r 0) + b2n (r 1) + 2 * b2n (r 2) + b2n (r 3)) % 3 := by
-  unfold rowVal b2n
-  cases r 0 <;> cases r 1 <;> cases r 2 <;> cases r 3 <;> decide
+def f (v : S) := if ∀ j, 0 = v j then 1 else 0
 
-private lemma row3_inv (r : Fin 4 → Bool) (hr : 3 ∣ rowVal r) :
-    (b2n (r 0) + 2 * b2n (r 1) + b2n (r 2)) % 3 = b2n (r 3) % 3 := by
-  have h0 : rowVal r % 3 = 0 := Nat.mod_eq_zero_of_dvd hr
-  rw [rowVal_mod3] at h0
-  unfold b2n at h0 ⊢
-  generalize ha : r 0 = a at h0 ⊢
-  generalize hb : r 1 = b at h0 ⊢
-  generalize hc : r 2 = c at h0 ⊢
-  generalize hd : r 3 = d at h0 ⊢
-  cases a <;> cases b <;> cases c <;> cases d <;> simp_all
+theorem K : ∀ n v, (∑ r : Fin n → Row, if ∀ j, (colVal (fun i => (r i).1 j.castSucc) : ZMod 3) = v j then 1 else 0) = (L ^ n) f v
+  | 0, v => by simp [colVal, f]
+  | n + 1, v => by
+    rw [← (snocEquiv fun _ => Row).sum_comp, Fintype.sum_prod_type, pow_succ', Module.End.mul_apply]
+    generalize h : (L ^ n) f = g
+    change _ = ∑ w, (∑ r : Row, if ∀ j, (2 * w j + if r.1 j.castSucc then 1 else 0) = v j then 1 else 0) * g w
+    simp only [← h, ← K n, sum_mul, mul_sum]
+    refine .trans ?_ ((sum_comm.trans (sum_congr rfl fun _ _ => sum_comm)).trans sum_comm)
+    simp [← funext_iff, X, snocEquiv]
 
-private def colMod3 {m : ℕ} (A : Fin m × Fin 4 → Bool) : Fin 3 × Fin 3 × Fin 3 :=
-  (⟨colVal (fun i => A (i, 0)) % 3, Nat.mod_lt _ (by omega)⟩,
-   ⟨colVal (fun i => A (i, 1)) % 3, Nat.mod_lt _ (by omega)⟩,
-   ⟨colVal (fun i => A (i, 2)) % 3, Nat.mod_lt _ (by omega)⟩)
+theorem Q : (L ^ 4) f + 54 • (L ^ 1) f = 6 • (L ^ 3) f + 9 • (L ^ 2) f := by decide +kernel
 
-private lemma col3_from_colMod3 {m : ℕ} (A : Fin m × Fin 4 → Bool)
-    (hrows : ∀ i : Fin m, 3 ∣ rowVal (fun j => A (i, j))) :
-    colVal (fun i => A (i, 3)) % 3 =
-      ((colMod3 A).1.1 + 2 * (colMod3 A).2.1.1 + (colMod3 A).2.2.1) % 3 := by
-  induction m with
-  | zero => simp [colMod3, colVal_zero]
-  | succ m ih =>
-    let A' : Fin m × Fin 4 → Bool := fun p => A (⟨p.1.1, by omega⟩, p.2)
-    have ih' := ih A' (fun i => hrows ⟨i.1, by omega⟩)
-    have hr := row3_inv (fun j => A (⟨m, Nat.lt_succ_self m⟩, j)) (hrows ⟨m, Nat.lt_succ_self m⟩)
-    dsimp only [colMod3] at ih' ⊢
-    rw [colVal_succ (fun i => A (i, 0)), colVal_succ (fun i => A (i, 1)),
-      colVal_succ (fun i => A (i, 2)), colVal_succ (fun i => A (i, 3))]
-    dsimp only [A'] at ih'
-    omega
+theorem W : ∀ n (r : Fin n → Row), 3 ∣ 8 * colVal (fun i => (r i).1 0) + 4 * colVal (fun i => (r i).1 1) + 2 * colVal (fun i => (r i).1 2) + colVal (fun i => (r i).1 3)
+  | 0, _ => by simp [colVal]
+  | n + 1, r => by
+    have := W n fun i => r i.castSucc
+    have := (r (last n)).2
+    simp [X, rowVal] at *
+    split_ifs at * <;> omega
 
-private def goodState (s : Fin 3 × Fin 3 × Fin 3) : Bool :=
-  decide (s.1.1 ≠ 0 ∧ s.2.1.1 ≠ 0 ∧ s.2.2.1 ≠ 0 ∧ (s.1.1 + 2 * s.2.1.1 + s.2.2.1) % 3 ≠ 0)
+theorem Y (n) : #{r : Fin n → Row | ∀ j, ¬3 ∣ colVal fun i => (r i).1 j} = ∑ v : S, if (∀ j, v j ≠ 0) ∧ v 0 + 2 * v 1 + v 2 ≠ 0 then (L ^ n) f v else 0 := by
+  trans ∑ v : S, ∑ r : Fin n → Row, if (∀ j, (colVal (fun i => (r i).1 j.castSucc) : ZMod 3) = v j) ∧ (∀ j, v j ≠ 0) ∧ v 0 + 2 * v 1 + v 2 ≠ 0 then 1 else 0
+  · rw [sum_comm, card_filter]
+    refine sum_congr rfl fun r _ => ?_
+    have := (ZMod.natCast_eq_zero_iff _ 3).2 (W _ r)
+    push_cast at this
+    simp only [← funext_iff, ite_and, sum_ite_eq, mem_univ, if_true]
+    simp [forall_fin_succ, ← ZMod.natCast_eq_zero_iff, (by decide : ∀ x y z w : ZMod 3, 8 * x + 4 * y + 2 * z + w = 0 → (w = 0 ↔ x + 2 * y + z = 0)) _ _ _ _ this, ite_and]
+  · refine sum_congr rfl fun v _ => ?_
+    simp only [and_comm, ite_and, ← K]
+    split_ifs <;> simp
 
-private def isValidRows (m : ℕ) (A : Fin m × Fin 4 → Bool) : Prop :=
-  ∀ i : Fin m, 3 ∣ rowVal (fun j => A (i, j))
+theorem A (n) : A262415 n = ∑ v : S, if (∀ j, v j ≠ 0) ∧ v 0 + 2 * v 1 + v 2 ≠ 0 then (L ^ (n + 1)) f v else 0 := by
+  rw [← Y]
+  refine (card_nbij (fun r p => (r p.1).1 p.2) (fun r h => ?_) (fun r _ s _ h => ?_) fun A h => ?_).symm
+  · simp at *
+    exact ⟨fun i => (r i).2, h⟩
+  · ext i j
+    exact congrFun h (i, j)
+  · simp at h
+    exact ⟨fun i => ⟨fun j => A (i, j), h.1 i⟩, by simpa using h.2, rfl⟩
 
-private instance (m : ℕ) (A : Fin m × Fin 4 → Bool) : Decidable (isValidRows m A) := by
-  unfold isValidRows; infer_instance
-
-private def stateCount (m : ℕ) (s : Fin 3 × Fin 3 × Fin 3) : ℤ :=
-  ∑ A : Fin m × Fin 4 → Bool,
-    if isValidRows m A ∧ colMod3 A = s then 1 else 0
-
-private lemma A262415_eq_sum_stateCount (n : ℕ) :
-    (A262415 n : ℤ) = ∑ s : Fin 3 × Fin 3 × Fin 3, if goodState s then stateCount (n + 1) s else 0 := by
-  unfold A262415 stateCount
-  have hcard : ∀ S : Finset (Fin (n + 1) × Fin 4 → Bool),
-      (S.card : ℤ) = ∑ A : Fin (n + 1) × Fin 4 → Bool, if A ∈ S then (1 : ℤ) else 0 := by
-    intro S; simp
-  rw [hcard]
-  trans ∑ A : Fin (n + 1) × Fin 4 → Bool, ∑ s : Fin 3 × Fin 3 × Fin 3,
-      if goodState s = true ∧ isValidRows (n + 1) A ∧ colMod3 A = s then (1 : ℤ) else 0
-  · refine sum_congr rfl fun A _ => ?_
-    simp only [mem_filter, mem_univ, true_and]
-    rw [sum_eq_single (colMod3 A)]
-    · by_cases hr : isValidRows (n + 1) A
-      · have hcol3 := col3_from_colMod3 A hr
-        have hiff : (∀ j : Fin 4, ¬ (3 ∣ colVal (fun i => A (i, j)))) ↔ goodState (colMod3 A) = true := by
-          unfold goodState colMod3 at hcol3 ⊢
-          dsimp only at hcol3
-          simp only [decide_eq_true_eq, Nat.dvd_iff_mod_eq_zero]
-          constructor
-          · intro h
-            refine ⟨h 0, h 1, h 2, ?_⟩
-            rw [← hcol3]; exact h 3
-          · rintro ⟨h0, h1, h2, h3⟩ j
-            fin_cases j
-            · exact h0
-            · exact h1
-            · exact h2
-            · dsimp only; change ¬ (colVal (fun i => A (i, 3)) % 3 = 0); rw [hcol3]; exact h3
-        by_cases hg : goodState (colMod3 A) = true
-        · rw [if_pos ⟨hr, hiff.mpr hg⟩, if_pos ⟨hg, hr, rfl⟩]
-        · rw [if_neg (fun h => hg (hiff.mp h.2)), if_neg (fun h => hg h.1)]
-      · rw [if_neg (fun h => hr h.1), if_neg (fun h => hr h.2.1)]
-    · intro s _ hne; simp [hne.symm]
-    · intro hnot; exact (hnot (mem_univ _)).elim
-  · rw [sum_comm]
-    refine sum_congr rfl fun s _ => ?_
-    by_cases hg : goodState s = true
-    · simp [hg]
-    · simp [hg]
-
-private def stepVec (v : Fin 3 × Fin 3 × Fin 3 → ℤ) (s : Fin 3 × Fin 3 × Fin 3) : ℤ :=
-  ∑ s' : Fin 3 × Fin 3 × Fin 3, ∑ r : Fin 4 → Bool,
-    if 3 ∣ rowVal r ∧
-       ((⟨(2 * s'.1.1 + b2n (r 0)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-        (⟨(2 * s'.2.1.1 + b2n (r 1)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-        (⟨(2 * s'.2.2.1 + b2n (r 2)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3)) = s
-    then v s' else 0
-
-private lemma stepVec_add (u v : Fin 3 × Fin 3 × Fin 3 → ℤ) (s : Fin 3 × Fin 3 × Fin 3) :
-    stepVec (fun x => u x + v x) s = stepVec u s + stepVec v s := by
-  unfold stepVec
-  simp only [← sum_add_distrib]
-  refine sum_congr rfl fun s' _ => sum_congr rfl fun r _ => ?_
-  split_ifs <;> ring
-
-private lemma stepVec_sub (u v : Fin 3 × Fin 3 × Fin 3 → ℤ) (s : Fin 3 × Fin 3 × Fin 3) :
-    stepVec (fun x => u x - v x) s = stepVec u s - stepVec v s := by
-  unfold stepVec
-  simp only [← sum_sub_distrib]
-  refine sum_congr rfl fun s' _ => sum_congr rfl fun r _ => ?_
-  split_ifs <;> ring
-
-private lemma stepVec_smul (c : ℤ) (v : Fin 3 × Fin 3 × Fin 3 → ℤ) (s : Fin 3 × Fin 3 × Fin 3) :
-    stepVec (fun x => c * v x) s = c * stepVec v s := by
-  unfold stepVec
-  simp only [mul_sum]
-  refine sum_congr rfl fun s' _ => sum_congr rfl fun r _ => ?_
-  split_ifs <;> ring
-
-private lemma stateCount_zero (s : Fin 3 × Fin 3 × Fin 3) :
-    stateCount 0 s = if s = (0, 0, 0) then 1 else 0 := by
-  unfold stateCount isValidRows colMod3
-  have huniq : (univ : Finset (Fin 0 × Fin 4 → Bool)) = {fun p => Fin.elim0 p.1} := by
-    ext A; simp only [mem_univ, mem_singleton, true_iff]
-    funext ⟨i, _⟩; exact Fin.elim0 i
-  rw [huniq, sum_singleton]
-  have hv : ∀ i : Fin 0, 3 ∣ rowVal (fun j => Fin.elim0 i) := fun i => Fin.elim0 i
-  have hm : ((⟨colVal (fun i : Fin 0 => Fin.elim0 i) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-      (⟨colVal (fun i : Fin 0 => Fin.elim0 i) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-      (⟨colVal (fun i : Fin 0 => Fin.elim0 i) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3)) = (0, 0, 0) := by
-    simp [colVal_zero]
-  simp only [hv, hm, eq_comm]; simp
-
-private lemma stateCount_succ (m : ℕ) (s : Fin 3 × Fin 3 × Fin 3) :
-    stateCount (m + 1) s = stepVec (stateCount m) s := by
-  let e : (Fin (m + 1) × Fin 4 → Bool) ≃ ((Fin m × Fin 4 → Bool) × (Fin 4 → Bool)) :=
-    { toFun := fun A => (fun p => A (⟨p.1.1, by omega⟩, p.2), fun j => A (⟨m, Nat.lt_succ_self m⟩, j))
-      invFun := fun ⟨A', r⟩ p => if h : p.1.1 < m then A' (⟨p.1.1, h⟩, p.2) else r p.2
-      left_inv := fun A => by
-        funext ⟨i, j⟩
-        by_cases h : i.1 < m
-        · simp [h]
-        · have hi : i = ⟨m, Nat.lt_succ_self m⟩ := Fin.ext (by have := i.isLt; dsimp; omega)
-          subst hi; simp
-      right_inv := fun ⟨A', r⟩ => by
-        apply Prod.ext
-        · funext ⟨i, j⟩; simp [i.isLt]
-        · funext j; simp }
-  have hiff : ∀ A : Fin (m + 1) × Fin 4 → Bool,
-      (isValidRows (m + 1) A ∧ colMod3 A = s) ↔
-      (isValidRows m (e A).1 ∧ 3 ∣ rowVal (e A).2 ∧
-       ((⟨(2 * (colMod3 (e A).1).1.1 + b2n ((e A).2 0)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-        (⟨(2 * (colMod3 (e A).1).2.1.1 + b2n ((e A).2 1)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-        (⟨(2 * (colMod3 (e A).1).2.2.1 + b2n ((e A).2 2)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3)) = s) := by
-    intro A
-    have hcm : colMod3 A =
-        ((⟨(2 * (colMod3 (e A).1).1.1 + b2n ((e A).2 0)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-         (⟨(2 * (colMod3 (e A).1).2.1.1 + b2n ((e A).2 1)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-         (⟨(2 * (colMod3 (e A).1).2.2.1 + b2n ((e A).2 2)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3)) := by
-      simp only [colMod3, e, Equiv.coe_fn_mk, Prod.mk.injEq, Fin.ext_iff]
-      refine ⟨?_, ?_, ?_⟩
-      · rw [colVal_succ (fun i => A (i, 0))]; omega
-      · rw [colVal_succ (fun i => A (i, 1))]; omega
-      · rw [colVal_succ (fun i => A (i, 2))]; omega
-    rw [hcm]
-    simp only [e, Equiv.coe_fn_mk, isValidRows]
-    constructor
-    · rintro ⟨hA, hs⟩
-      exact ⟨fun i => hA ⟨i.1, by omega⟩, hA ⟨m, Nat.lt_succ_self m⟩, hs⟩
-    · rintro ⟨hA', hlast, hs⟩
-      refine ⟨fun i => ?_, hs⟩
-      by_cases hi : i.1 < m
-      · exact hA' ⟨i.1, hi⟩
-      · have hieq : i = ⟨m, Nat.lt_succ_self m⟩ := Fin.ext (by have := i.isLt; dsimp; omega)
-        subst hieq; exact hlast
-  unfold stateCount stepVec
-  rw [Fintype.sum_equiv e _ (fun p =>
-      if isValidRows m p.1 ∧ 3 ∣ rowVal p.2 ∧
-         ((⟨(2 * (colMod3 p.1).1.1 + b2n (p.2 0)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-          (⟨(2 * (colMod3 p.1).2.1.1 + b2n (p.2 1)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-          (⟨(2 * (colMod3 p.1).2.2.1 + b2n (p.2 2)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3)) = s
-      then (1 : ℤ) else 0)
-      (fun A => by simp only [hiff A])]
-  rw [Fintype.sum_prod_type]
-  symm
-  trans ∑ s' : Fin 3 × Fin 3 × Fin 3, ∑ r : Fin 4 → Bool, ∑ A' : Fin m × Fin 4 → Bool,
-      if isValidRows m A' ∧ colMod3 A' = s' ∧ 3 ∣ rowVal r ∧
-         ((⟨(2 * s'.1.1 + b2n (r 0)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-          (⟨(2 * s'.2.1.1 + b2n (r 1)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-          (⟨(2 * s'.2.2.1 + b2n (r 2)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3)) = s
-      then (1 : ℤ) else 0
-  · refine sum_congr rfl fun s' _ => sum_congr rfl fun r _ => ?_
-    by_cases hc : 3 ∣ rowVal r ∧
-        ((⟨(2 * s'.1.1 + b2n (r 0)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-         (⟨(2 * s'.2.1.1 + b2n (r 1)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3),
-         (⟨(2 * s'.2.2.1 + b2n (r 2)) % 3, Nat.mod_lt _ (by omega)⟩ : Fin 3)) = s
-    · simp [hc]
-    · simp [hc]
-  · rw [sum_comm]
-    conv_lhs => arg 2; ext r; rw [sum_comm]
-    rw [sum_comm]
-    refine sum_congr rfl fun A' _ => sum_congr rfl fun r _ => ?_
-    rw [sum_eq_single (colMod3 A')]
-    · simp
-    · intro s' _ hne; simp [hne.symm]
-    · intro hnot; exact (hnot (mem_univ _)).elim
-
-private def tab0 : Fin 3 × Fin 3 × Fin 3 → ℤ
-  | (0, 0, 0) => 1
-  | _ => 0
-
-private def tab1 : Fin 3 × Fin 3 × Fin 3 → ℤ
-  | (0, 0, 0) => 1
-  | (0, 0, 1) => 1
-  | (0, 1, 1) => 1
-  | (1, 0, 0) => 1
-  | (1, 1, 0) => 1
-  | (1, 1, 1) => 1
-  | _ => 0
-
-private def tab2 : Fin 3 × Fin 3 × Fin 3 → ℤ
-  | (0, 0, 0) => 6
-  | (0, 0, 1) => 2
-  | (0, 0, 2) => 2
-  | (0, 1, 0) => 2
-  | (0, 1, 1) => 2
-  | (0, 1, 2) => 0
-  | (0, 2, 0) => 2
-  | (0, 2, 1) => 0
-  | (0, 2, 2) => 2
-  | (1, 0, 0) => 2
-  | (1, 0, 1) => 0
-  | (1, 0, 2) => 2
-  | (1, 1, 0) => 2
-  | (1, 1, 1) => 1
-  | (1, 1, 2) => 1
-  | (1, 2, 0) => 0
-  | (1, 2, 1) => 0
-  | (1, 2, 2) => 1
-  | (2, 0, 0) => 2
-  | (2, 0, 1) => 2
-  | (2, 0, 2) => 0
-  | (2, 1, 0) => 0
-  | (2, 1, 1) => 1
-  | (2, 1, 2) => 0
-  | (2, 2, 0) => 2
-  | (2, 2, 1) => 1
-  | (2, 2, 2) => 1
-
-private def tab3 : Fin 3 × Fin 3 × Fin 3 → ℤ
-  | (0, 0, 0) => 15
-  | (0, 0, 1) => 15
-  | (0, 1, 1) => 15
-  | (1, 0, 0) => 15
-  | (1, 1, 0) => 15
-  | (1, 1, 1) => 15
-  | _ => 6
-
-private def tab4 : Fin 3 × Fin 3 × Fin 3 → ℤ
-  | (0, 0, 0) => 90
-  | (0, 0, 1) => 54
-  | (0, 0, 2) => 54
-  | (0, 1, 0) => 54
-  | (0, 1, 1) => 54
-  | (0, 1, 2) => 36
-  | (0, 2, 0) => 54
-  | (0, 2, 1) => 36
-  | (0, 2, 2) => 54
-  | (1, 0, 0) => 54
-  | (1, 0, 1) => 36
-  | (1, 0, 2) => 54
-  | (1, 1, 0) => 54
-  | (1, 1, 1) => 45
-  | (1, 1, 2) => 45
-  | (1, 2, 0) => 36
-  | (1, 2, 1) => 36
-  | (1, 2, 2) => 45
-  | (2, 0, 0) => 54
-  | (2, 0, 1) => 54
-  | (2, 0, 2) => 36
-  | (2, 1, 0) => 36
-  | (2, 1, 1) => 45
-  | (2, 1, 2) => 36
-  | (2, 2, 0) => 54
-  | (2, 2, 1) => 45
-  | (2, 2, 2) => 45
-
-private lemma stateCount_0_eq : stateCount 0 = tab0 := by
-  funext s; rw [stateCount_zero]; revert s; decide
-private lemma stateCount_1_eq : stateCount 1 = tab1 := by
-  funext s; rw [stateCount_succ, stateCount_0_eq]; revert s; decide
-private lemma stateCount_2_eq : stateCount 2 = tab2 := by
-  funext s; rw [stateCount_succ, stateCount_1_eq]; revert s; decide
-private lemma stateCount_3_eq : stateCount 3 = tab3 := by
-  funext s; rw [stateCount_succ, stateCount_2_eq]; revert s; decide
-private lemma stateCount_4_eq : stateCount 4 = tab4 := by
-  funext s; rw [stateCount_succ, stateCount_3_eq]; revert s; decide
-
-private lemma stateCount_rec_base :
-    stateCount 4 = fun s => 6 * stateCount 3 s + 9 * stateCount 2 s - 54 * stateCount 1 s := by
-  rw [stateCount_4_eq, stateCount_3_eq, stateCount_2_eq, stateCount_1_eq]
-  funext s; revert s; decide
-
-private lemma stateCount_rec (m : ℕ) :
-    stateCount (m + 4) = fun s =>
-      6 * stateCount (m + 3) s + 9 * stateCount (m + 2) s - 54 * stateCount (m + 1) s := by
-  induction m with
-  | zero => exact stateCount_rec_base
-  | succ m ih =>
-    funext s
-    conv_lhs =>
-      rw [stateCount_succ (m + 4) s, ih, stepVec_sub, stepVec_add, stepVec_smul, stepVec_smul,
-        stepVec_smul, ← stateCount_succ (m + 3) s, ← stateCount_succ (m + 2) s,
-        ← stateCount_succ (m + 1) s]
-
-private lemma A262415_rec (m : ℕ) :
-    (A262415 (m + 4) : ℤ) = 6 * A262415 (m + 3) + 9 * A262415 (m + 2) - 54 * A262415 (m + 1) := by
-  simp only [A262415_eq_sum_stateCount]
-  rw [show m + 4 + 1 = (m + 1) + 4 by omega, show m + 3 + 1 = (m + 1) + 3 by omega,
-    show m + 2 + 1 = (m + 1) + 2 by omega, show m + 1 + 1 = (m + 1) + 1 by omega,
-    stateCount_rec (m + 1)]
-  simp only [mul_sum, ← sum_add_distrib, ← sum_sub_distrib]
-  refine sum_congr rfl fun s _ => ?_
-  split_ifs <;> ring
-
-private lemma A262415_small : A262415 1 = 6 ∧ A262415 2 = 45 ∧ A262415 3 = 270 := by
-  have h1 : (A262415 1 : ℤ) = 6 := by rw [A262415_eq_sum_stateCount 1, stateCount_2_eq]; decide
-  have h2 : (A262415 2 : ℤ) = 45 := by rw [A262415_eq_sum_stateCount 2, stateCount_3_eq]; decide
-  have h3 : (A262415 3 : ℤ) = 270 := by rw [A262415_eq_sum_stateCount 3, stateCount_4_eq]; decide
-  exact ⟨by exact_mod_cast h1, by exact_mod_cast h2, by exact_mod_cast h3⟩
-
-private lemma coeff_X_pow_mul_eq (k : ℕ) (f : PowerSeries ℤ) (n : ℕ) :
-    coeff n (X ^ k * f) =
-      if k ≤ n then coeff (n - k) f else 0 := by
-  rw [coeff_mul]
-  split_ifs with hk
-  · rw [sum_eq_single (k, n - k)]
-    · rw [coeff_X_pow, if_pos rfl, one_mul]
-    · intro p hp hne
-      rw [mem_antidiagonal] at hp
-      have hne1 : p.1 ≠ k := fun h => hne (Prod.ext h (by omega))
-      rw [coeff_X_pow, if_neg hne1, zero_mul]
-    · intro hnot; exfalso; apply hnot; rw [mem_antidiagonal]; omega
-  · apply sum_eq_zero
-    intro p hp; rw [mem_antidiagonal] at hp
-    rw [coeff_X_pow, if_neg (by omega), zero_mul]
-
-private lemma A262415_gf :
-    (1 - 3 * X) * (1 + 3 * X) * (1 - 6 * X) *
-      mk (fun n => if n = 0 then (0 : ℤ) else (A262415 n : ℤ)) =
-      3 * X * (2 + 3 * X - 18 * X ^ 2) := by
-  set F : PowerSeries ℤ := mk (fun n => if n = 0 then (0 : ℤ) else (A262415 n : ℤ))
-  have hlhs : (1 - 3 * X) * (1 + 3 * X) * (1 - 6 * X) * F =
-      F - C 6 * (X ^ 1 * F) -
-        C 9 * (X ^ 2 * F) + C 54 * (X ^ 3 * F) := by
-    have h6 : C (6 : ℤ) = (6 : PowerSeries ℤ) := rfl
-    have h9 : C (9 : ℤ) = (9 : PowerSeries ℤ) := rfl
-    have h54 : C (54 : ℤ) = (54 : PowerSeries ℤ) := rfl
-    rw [h6, h9, h54, pow_one]; ring
-  have hrhs : 3 * (X : PowerSeries ℤ) *
-        (2 + 3 * X - 18 * X ^ 2) =
-      C 6 * X + C 9 * X ^ 2 -
-      C 54 * X ^ 3 := by
-    have h6 : C (6 : ℤ) = (6 : PowerSeries ℤ) := rfl
-    have h9 : C (9 : ℤ) = (9 : PowerSeries ℤ) := rfl
-    have h54 : C (54 : ℤ) = (54 : PowerSeries ℤ) := rfl
-    rw [h6, h9, h54]; ring
-  rw [hlhs, hrhs]
-  ext n
-  simp only [map_add, map_sub, coeff_C_mul, coeff_X_pow_mul_eq,
-    coeff_X_pow, coeff_X]
-  obtain ⟨h1, h2, h3⟩ := A262415_small
-  by_cases hn3 : n ≤ 3
-  · interval_cases n <;> simp [F, h1, h2, h3]
-  · simp only [F, coeff_mk, show n ≠ 0 by omega, show n ≠ 1 by omega,
-      show n ≠ 2 by omega, show n ≠ 3 by omega, show 1 ≤ n by omega, show 2 ≤ n by omega,
-      show 3 ≤ n by omega, show n - 1 ≠ 0 by omega, show n - 2 ≠ 0 by omega,
-      show n - 3 ≠ 0 by omega, ↓reduceIte, mul_zero, sub_zero, add_zero]
-    have hrec := A262415_rec (n - 4)
-    simp only [show n - 4 + 4 = n by omega, show n - 4 + 3 = n - 1 by omega,
-      show n - 4 + 2 = n - 2 by omega, show n - 4 + 1 = n - 3 by omega] at hrec
-    linarith
-
-private lemma A262415_closed (n : ℕ) (hn : 1 ≤ n) :
-    2 * A262415 n =
-      if Even n then 3 ^ (n - 1) * (2 ^ (n + 3) - 2)
-      else 3 ^ (n - 1) * (2 ^ (n + 3) - 4) := by
-  suffices h : ∀ k : ℕ,
-      2 * (A262415 (k + 1) : ℤ) =
-        if Even (k + 1) then (3 : ℤ) ^ k * ((2 : ℤ) ^ (k + 4) - 2)
-        else (3 : ℤ) ^ k * ((2 : ℤ) ^ (k + 4) - 4) by
-    obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le' hn
-    have hk := h k
-    have hge : 4 ≤ 2 ^ (k + 4) := by
-      have : 2 ^ 2 ≤ 2 ^ (k + 4) := Nat.pow_le_pow_right (by omega) (by omega)
-      omega
-    rw [Nat.add_sub_cancel, show k + 1 + 3 = k + 4 by omega]
-    by_cases hev : Even (k + 1)
-    · rw [if_pos hev] at hk ⊢
-      have hcast : ((3 ^ k * (2 ^ (k + 4) - 2) : ℕ) : ℤ) =
-          (3 : ℤ) ^ k * ((2 : ℤ) ^ (k + 4) - 2) := by
-        rw [Nat.cast_mul, Nat.cast_pow, Nat.cast_sub (by omega)]; push_cast; rfl
-      omega
-    · rw [if_neg hev] at hk ⊢
-      have hcast : ((3 ^ k * (2 ^ (k + 4) - 4) : ℕ) : ℤ) =
-          (3 : ℤ) ^ k * ((2 : ℤ) ^ (k + 4) - 4) := by
-        rw [Nat.cast_mul, Nat.cast_pow, Nat.cast_sub (by omega)]; push_cast; rfl
-      omega
-  intro k
-  induction k using Nat.strong_induction_on with
-  | h k ih =>
-    obtain ⟨h1, h2, h3⟩ := A262415_small
-    rcases k with _ | _ | _ | m
-    · simp [h1]
-    · simp [h2]
-    · have ho3 : ¬ Even 3 := by decide
-      simp [h3, ho3]
-    · have hrec := A262415_rec m
-      have ih2 := ih (m + 2) (by omega)
-      have ih1 := ih (m + 1) (by omega)
-      have ih0 := ih m (by omega)
-      rw [show m + 3 + 1 = m + 4 by omega, hrec]
-      by_cases hev : Even (m + 4)
-      · have h3o : ¬ Even (m + 3) := by rw [Nat.even_iff] at hev ⊢; omega
-        have h2e : Even (m + 2) := by rw [Nat.even_iff] at hev ⊢; omega
-        have h1o : ¬ Even (m + 1) := by rw [Nat.even_iff] at hev ⊢; omega
-        rw [if_pos hev]
-        rw [show m + 2 + 1 = m + 3 by omega, if_neg h3o] at ih2
-        rw [show m + 1 + 1 = m + 2 by omega, if_pos h2e] at ih1
-        rw [if_neg h1o] at ih0
-        have hp3 : (3 : ℤ) ^ (m + 3) = 27 * (3 : ℤ) ^ m := by rw [pow_add]; ring
-        have hp2 : (3 : ℤ) ^ (m + 2) = 9 * (3 : ℤ) ^ m := by rw [pow_add]; ring
-        have hp1 : (3 : ℤ) ^ (m + 1) = 3 * (3 : ℤ) ^ m := by rw [pow_add]; ring
-        have hq3 : (2 : ℤ) ^ (m + 3 + 4) = 8 * (2 : ℤ) ^ (m + 4) := by
-          rw [show m + 3 + 4 = (m + 4) + 3 by omega, pow_add]; ring
-        have hq2 : (2 : ℤ) ^ (m + 2 + 4) = 4 * (2 : ℤ) ^ (m + 4) := by
-          rw [show m + 2 + 4 = (m + 4) + 2 by omega, pow_add]; ring
-        have hq1 : (2 : ℤ) ^ (m + 1 + 4) = 2 * (2 : ℤ) ^ (m + 4) := by
-          rw [show m + 1 + 4 = (m + 4) + 1 by omega, pow_add]; ring
-        rw [hp3, hq3]; rw [hp2, hq2] at ih2; rw [hp1, hq1] at ih1
-        linarith
-      · have h3e : Even (m + 3) := by rw [Nat.even_iff] at hev ⊢; omega
-        have h2o : ¬ Even (m + 2) := by rw [Nat.even_iff] at hev ⊢; omega
-        have h1e : Even (m + 1) := by rw [Nat.even_iff] at hev ⊢; omega
-        rw [if_neg hev]
-        rw [show m + 2 + 1 = m + 3 by omega, if_pos h3e] at ih2
-        rw [show m + 1 + 1 = m + 2 by omega, if_neg h2o] at ih1
-        rw [if_pos h1e] at ih0
-        have hp3 : (3 : ℤ) ^ (m + 3) = 27 * (3 : ℤ) ^ m := by rw [pow_add]; ring
-        have hp2 : (3 : ℤ) ^ (m + 2) = 9 * (3 : ℤ) ^ m := by rw [pow_add]; ring
-        have hp1 : (3 : ℤ) ^ (m + 1) = 3 * (3 : ℤ) ^ m := by rw [pow_add]; ring
-        have hq3 : (2 : ℤ) ^ (m + 3 + 4) = 8 * (2 : ℤ) ^ (m + 4) := by
-          rw [show m + 3 + 4 = (m + 4) + 3 by omega, pow_add]; ring
-        have hq2 : (2 : ℤ) ^ (m + 2 + 4) = 4 * (2 : ℤ) ^ (m + 4) := by
-          rw [show m + 2 + 4 = (m + 4) + 2 by omega, pow_add]; ring
-        have hq1 : (2 : ℤ) ^ (m + 1 + 4) = 2 * (2 : ℤ) ^ (m + 4) := by
-          rw [show m + 1 + 4 = (m + 4) + 1 by omega, pow_add]; ring
-        rw [hp3, hq3]; rw [hp2, hq2] at ih2; rw [hp1, hq1] at ih1
-        linarith
-
-end OMA.P_oeis_a262415
-
-theorem OMA.solution : type_of% @OMA.S_oeis_a262415.main :=
-  ⟨OMA.P_oeis_a262415.A262415_gf, OMA.P_oeis_a262415.A262415_closed⟩
+theorem OMA.solution : type_of% @OMA.S_oeis_a262415.main := by
+  have q (m : ℕ) := congrArg (L ^ m) Q
+  simp only [map_add, map_smul, ← Module.End.mul_apply, ← pow_add] at q
+  have h m : A262415 (m + 3) + 54 * A262415 m = 6 * A262415 (m + 2) + 9 * A262415 (m + 1) := by
+    simp only [A, mul_sum, ← sum_add_distrib]
+    congr with v
+    split_ifs
+    · exact congrFun (q m) v
+    · rfl
+  have : A262415 1 = 6 ∧ A262415 2 = 45 ∧ A262415 3 = 270 := by simp only [A]; decide +kernel
+  have e k : 2 * A262415 (2 * k + 1) + 4 * 3 ^ (2 * k) = 3 ^ (2 * k) * 2 ^ (2 * k + 4) ∧ 2 * A262415 (2 * k + 2) + 2 * 3 ^ (2 * k + 1) = 3 ^ (2 * k + 1) * 2 ^ (2 * k + 5) ∧ 2 * A262415 (2 * k + 3) + 4 * 3 ^ (2 * k + 2) = 3 ^ (2 * k + 2) * 2 ^ (2 * k + 6) := by
+    induction k with
+    | zero => simp [this]
+    | succ k ih => grind [h (2 * k + 1), h (2 * k + 2)]
+  refine ⟨?_, fun n k => ?_⟩
+  · ring_nf
+    ext (_ | _ | _ | _ | n) <;> simp [this, coeff_X, coeff_X_pow, coeff_X_pow_mul', coeff_mul_X_pow', -eq_intCast, ← map_ofNat C]
+    grind
+  · obtain ⟨m, rfl | rfl⟩ : ∃ m, n = 2 * m + 2 ∨ n = 2 * m + 1 := ⟨(n - 1) / 2, by lia⟩
+    · simp [Nat.mul_sub, parity_simps]
+      grind
+    · simp [Nat.mul_sub, parity_simps]
+      grind
